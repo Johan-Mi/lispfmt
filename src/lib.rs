@@ -63,9 +63,7 @@ pub fn format<A: Atom>(
     let mut tokens = tokens.peekable();
     while let Some(token) = tokens.next() {
         if matches!(token, Token::LParen) {
-            while tokens.peek().is_some_and(|it| matches!(it, Token::NewLine)) {
-                tokens.next();
-            }
+            while tokens.next_if(|it| matches!(it, Token::NewLine)).is_some() {}
         }
         formatter.token(token, tokens.peek())?;
     }
