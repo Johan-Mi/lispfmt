@@ -108,16 +108,11 @@ impl Formatter {
                 let width = atom.width();
                 if self.awaiting_new_level {
                     self.levels.push(
-                        if matches!(
-                            next_token,
-                            Some(Token::NewLine | Token::Comment(_))
-                        ) {
+                        if matches!(next_token, Some(Token::NewLine | Token::Comment(_))) {
                             self.x + self.default_indentation - 1
                         } else {
                             atom.custom_indentation()
-                                .map_or(self.x + width + 1, |indentation| {
-                                    self.x + indentation - 1
-                                })
+                                .map_or(self.x + width + 1, |indentation| self.x + indentation - 1)
                         },
                     );
                     self.is_operator.push(false);
@@ -163,9 +158,7 @@ impl Formatter {
                 self.x += op.len();
                 self.preceded_by_expression = false;
                 self.awaiting_new_level = false;
-                if let ([.., level], [.., true]) =
-                    (&mut *self.levels, &*self.is_operator)
-                {
+                if let ([.., level], [.., true]) = (&mut *self.levels, &*self.is_operator) {
                     *level = self.x;
                 } else {
                     self.levels.push(self.x);
