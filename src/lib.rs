@@ -167,7 +167,8 @@ impl Formatter {
                 if self.awaiting_new_level {
                     self.output.push(' ');
                 }
-                writeln!(self.output, "{comment}")?;
+                self.output.push_str(comment);
+                self.output.push('\n');
                 self.preceded_by_expression = false;
                 self.awaiting_new_level = false;
             }
