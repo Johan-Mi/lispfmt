@@ -179,6 +179,8 @@ impl Formatter {
     }
 
     fn comment(&mut self, comment: &str) {
+        debug_assert!(!comment.contains('\n'));
+
         self.put_default_level_or_leading_space();
         if self.awaiting_new_level {
             self.output.push(' ');
