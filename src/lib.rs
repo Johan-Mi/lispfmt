@@ -94,85 +94,99 @@ impl Formatter {
         next_token: Option<&Token<A>>,
     ) -> Result<(), Error> {
         match token {
-            Token::Atom(atom) => {
-                let width = atom.width();
-                if self.awaiting_new_level {
-                    self.levels.push(
-                        if matches!(next_token, Some(Token::NewLine | Token::Comment(_))) {
-                            self.x + self.default_indentation - 1
-                        } else {
-                            atom.custom_indentation()
-                                .map_or(self.x + width + 1, |indentation| self.x + indentation - 1)
-                        },
-                    );
-                    self.is_operator.push(false);
-                } else {
-                    self.leading_space();
-                }
-                self.x += width;
-                write!(self.output, "{atom}")?;
-                self.preceded_by_expression = true;
-                self.awaiting_new_level = false;
-                if self.is_operator.pop_if(|&mut it| it).is_some() {
-                    self.levels.pop();
-                }
-            }
-            Token::LParen => {
-                self.put_default_level_or_leading_space();
-                self.output.push('(');
-                self.x += 1;
-                self.preceded_by_expression = false;
-                self.awaiting_new_level = true;
-            }
-            Token::RParen => {
-                while self.output.ends_with('\n') {
-                    self.output.pop();
-                }
-                self.output.push(')');
-                self.x += 1;
-                if !self.awaiting_new_level {
-                    if self.is_operator.pop_if(|&mut it| it).is_some() {
-                        self.levels.pop();
-                    }
-                    self.levels.pop();
-                    self.is_operator.pop();
-                }
-                self.preceded_by_expression = true;
-                self.awaiting_new_level = false;
-            }
-            Token::PrefixOperator(op) => {
-                self.put_default_level_or_leading_space();
-                self.output.push_str(op);
-                self.x += op.len();
-                self.preceded_by_expression = false;
-                self.awaiting_new_level = false;
-                if let ([.., level], [.., true]) = (&mut *self.levels, &*self.is_operator) {
-                    *level = self.x;
-                } else {
-                    self.levels.push(self.x);
-                    self.is_operator.push(true);
-                }
-            }
-            Token::NewLine => {
-                if !(self.output.is_empty() || self.output.ends_with("\n\n")) {
-                    self.output.push('\n');
-                    self.preceded_by_expression = false;
-                    self.awaiting_new_level = false;
-                }
-            }
-            Token::Comment(comment) => {
-                self.put_default_level_or_leading_space();
-                if self.awaiting_new_level {
-                    self.output.push(' ');
-                }
-                self.output.push_str(comment);
-                self.output.push('\n');
-                self.preceded_by_expression = false;
-                self.awaiting_new_level = false;
-            }
+            Token::Atom(atom) => self.atom(&atom, next_token)?,
+            Token::LParen => self.lparen(),
+            Token::RParen => self.rparen(),
+            Token::PrefixOperator(op) => self.prefix_operator(op),
+            Token::NewLine => self.newline(),
+            Token::Comment(comment) => self.comment(comment),
         }
 
         Ok(())
+    }
+
+    fn atom<A: Atom>(&mut self, atom: &A, next_token: Option<&Token<'_, A>>) -> Result<(), Error> {
+        let width = atom.width();
+        if self.awaiting_new_level {
+            self.levels.push(
+                if matches!(next_token, Some(Token::NewLine | Token::Comment(_))) {
+                    self.x + self.default_indentation - 1
+                } else {
+                    atom.custom_indentation()
+                        .map_or(self.x + width + 1, |indentation| self.x + indentation - 1)
+                },
+            );
+            self.is_operator.push(false);
+        } else {
+            self.leading_space();
+        }
+        self.x += width;
+        write!(self.output, "{atom}")?;
+        self.preceded_by_expression = true;
+        self.awaiting_new_level = false;
+        if self.is_operator.pop_if(|&mut it| it).is_some() {
+            self.levels.pop();
+        }
+
+        Ok(())
+    }
+
+    fn lparen(&mut self) {
+        self.put_default_level_or_leading_space();
+        self.output.push('(');
+        self.x += 1;
+        self.preceded_by_expression = false;
+        self.awaiting_new_level = true;
+    }
+
+    fn rparen(&mut self) {
+        while self.output.ends_with('\n') {
+            self.output.pop();
+        }
+        self.output.push(')');
+        self.x += 1;
+        if !self.awaiting_new_level {
+            if self.is_operator.pop_if(|&mut it| it).is_some() {
+                self.levels.pop();
+            }
+            self.levels.pop();
+            self.is_operator.pop();
+        }
+        self.preceded_by_expression = true;
+        self.awaiting_new_level = false;
+    }
+
+    fn prefix_operator(&mut self, op: &str) {
+        self.put_default_level_or_leading_space();
+        self.output.push_str(op);
+        self.x += op.len();
+        self.preceded_by_expression = false;
+        self.awaiting_new_level = false;
+        if let ([.., level], [.., true]) = (&mut *self.levels, &*self.is_operator) {
+            *level = self.x;
+        } else {
+            self.levels.push(self.x);
+            self.is_operator.push(true);
+        }
+    }
+
+    fn newline(&mut self) {
+        if !(self.output.is_empty() || self.output.ends_with("\n\n")) {
+            self.output.push('\n');
+            self.preceded_by_expression = false;
+            self.awaiting_new_level = false;
+        }
+    }
+
+    fn comment(&mut self, comment: &str) {
+        self.put_default_level_or_leading_space();
+        if self.awaiting_new_level {
+            self.output.push(' ');
+        }
+        self.output.push_str(comment);
+        self.output.push('\n');
+        self.preceded_by_expression = false;
+        self.awaiting_new_level = false;
     }
 
     fn leading_space(&mut self) {
