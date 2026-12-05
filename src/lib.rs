@@ -54,8 +54,7 @@ pub fn format<A: Atom>(
         output: String::new(),
         default_indentation,
         preceded_by_expression: false,
-        levels: Vec::<usize>::new(),
-        is_operator: Vec::new(),
+        levels: Vec::new(),
         awaiting_new_level: false,
         x: 0,
     };
@@ -81,8 +80,7 @@ struct Formatter {
     output: String,
     default_indentation: usize,
     preceded_by_expression: bool,
-    levels: Vec<usize>,
-    is_operator: Vec<bool>,
+    levels: Vec<Level>,
     awaiting_new_level: bool,
     x: usize,
 }
@@ -108,15 +106,14 @@ impl Formatter {
     fn atom<A: Atom>(&mut self, atom: &A, next_token: Option<&Token<'_, A>>) -> Result<(), Error> {
         let width = atom.width();
         if self.awaiting_new_level {
-            self.levels.push(
-                if matches!(next_token, Some(Token::NewLine | Token::Comment(_))) {
-                    self.x + self.default_indentation - 1
-                } else {
-                    atom.custom_indentation()
-                        .map_or(self.x + width + 1, |indentation| self.x + indentation - 1)
-                },
-            );
-            self.is_operator.push(false);
+            let x = if matches!(next_token, Some(Token::NewLine | Token::Comment(_))) {
+                self.x + self.default_indentation - 1
+            } else {
+                atom.custom_indentation()
+                    .map_or(self.x + width + 1, |indentation| self.x + indentation - 1)
+            };
+            let is_operator = false;
+            self.levels.push(Level { x, is_operator });
         } else {
             self.leading_space();
         }
@@ -124,9 +121,7 @@ impl Formatter {
         write!(self.output, "{atom}")?;
         self.preceded_by_expression = true;
         self.awaiting_new_level = false;
-        if self.is_operator.pop_if(|&mut it| it).is_some() {
-            self.levels.pop();
-        }
+        let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
 
         Ok(())
     }
@@ -146,11 +141,8 @@ impl Formatter {
         self.output.push(')');
         self.x += 1;
         if !self.awaiting_new_level {
-            if self.is_operator.pop_if(|&mut it| it).is_some() {
-                self.levels.pop();
-            }
+            let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
             self.levels.pop();
-            self.is_operator.pop();
         }
         self.preceded_by_expression = true;
         self.awaiting_new_level = false;
@@ -162,11 +154,17 @@ impl Formatter {
         self.x += op.len();
         self.preceded_by_expression = false;
         self.awaiting_new_level = false;
-        if let ([.., level], [.., true]) = (&mut *self.levels, &*self.is_operator) {
-            *level = self.x;
+        if let [.., Level {
+            x,
+            is_operator: true,
+        }] = &mut *self.levels
+        {
+            *x = self.x;
         } else {
-            self.levels.push(self.x);
-            self.is_operator.push(true);
+            self.levels.push(Level {
+                x: self.x,
+                is_operator: true,
+            });
         }
     }
 
@@ -193,7 +191,7 @@ impl Formatter {
 
     fn leading_space(&mut self) {
         if self.output.ends_with('\n') {
-            self.x = self.levels.last().copied().unwrap_or(0);
+            self.x = self.levels.last().map_or(0, |it| it.x);
             self.output.extend(core::iter::repeat_n(' ', self.x));
         } else if self.preceded_by_expression {
             self.output.push(' ');
@@ -203,10 +201,17 @@ impl Formatter {
 
     fn put_default_level_or_leading_space(&mut self) {
         if self.awaiting_new_level {
-            self.levels.push(self.x + self.default_indentation - 1);
-            self.is_operator.push(false);
+            self.levels.push(Level {
+                x: self.x + self.default_indentation - 1,
+                is_operator: false,
+            });
         } else {
             self.leading_space();
         }
     }
+}
+
+struct Level {
+    x: usize,
+    is_operator: bool,
 }
