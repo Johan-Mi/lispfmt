@@ -8,6 +8,9 @@ repository = "https://github.com/Johan-Mi/lispfmt"
 keywords = ["no_std", "text", "lisp", "format"]
 categories = ["no-std", "text-processing"]
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
-[dependencies]
+[lints]
+rust.unsafe_code = "forbid"
+rust.missing_docs = "forbid"
+clippy.nursery = { level = "warn", priority = -1 }
+clippy.pedantic = { level = "warn", priority = -1 }
+rustdoc.all = { level = "warn", priority = -1 }

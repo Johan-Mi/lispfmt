@@ -1,12 +1,4 @@
 #![doc = include_str!("../README.md")]
-#![forbid(
-    unsafe_code,
-    missing_docs,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic
-)]
-#![warn(clippy::nursery, clippy::pedantic, clippy::cargo, rustdoc::all)]
 #![no_std]
 
 extern crate alloc;
