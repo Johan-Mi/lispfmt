@@ -64,7 +64,16 @@ pub fn format<A: Atom>(
         if matches!(token, Token::LParen) {
             while tokens.next_if(|it| matches!(it, Token::NewLine)).is_some() {}
         }
-        formatter.token(token, tokens.peek())?;
+
+        let next_token = tokens.peek();
+        match token {
+            Token::Atom(atom) => formatter.atom(&atom, next_token)?,
+            Token::LParen => formatter.lparen(),
+            Token::RParen => formatter.rparen(),
+            Token::PrefixOperator(op) => formatter.prefix_operator(op),
+            Token::NewLine => formatter.newline(),
+            Token::Comment(comment) => formatter.comment(comment),
+        }
     }
 
     if formatter.output.ends_with(|c: char| c != '\n') {
@@ -86,23 +95,6 @@ struct Formatter {
 }
 
 impl Formatter {
-    fn token<A: Atom>(
-        &mut self,
-        token: Token<A>,
-        next_token: Option<&Token<A>>,
-    ) -> Result<(), Error> {
-        match token {
-            Token::Atom(atom) => self.atom(&atom, next_token)?,
-            Token::LParen => self.lparen(),
-            Token::RParen => self.rparen(),
-            Token::PrefixOperator(op) => self.prefix_operator(op),
-            Token::NewLine => self.newline(),
-            Token::Comment(comment) => self.comment(comment),
-        }
-
-        Ok(())
-    }
-
     fn atom<A: Atom>(&mut self, atom: &A, next_token: Option<&Token<'_, A>>) -> Result<(), Error> {
         let width = atom.width();
         if self.awaiting_new_level {
