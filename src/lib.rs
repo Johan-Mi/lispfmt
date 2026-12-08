@@ -75,13 +75,7 @@ pub fn format<A: Atom>(
         }
     }
 
-    if formatter.output.ends_with(|c: char| c != '\n') {
-        formatter.output.push('\n');
-    } else if formatter.output.ends_with("\n\n") {
-        formatter.output.pop();
-    }
-
-    Ok(formatter.output)
+    Ok(formatter.finish())
 }
 
 struct Formatter {
@@ -178,6 +172,16 @@ impl Formatter {
         self.output.push('\n');
         self.preceded_by_expression = false;
         self.awaiting_new_level = false;
+    }
+
+    fn finish(mut self) -> String {
+        if self.output.ends_with(|c: char| c != '\n') {
+            self.output.push('\n');
+        } else if self.output.ends_with("\n\n") {
+            self.output.pop();
+        }
+
+        self.output
     }
 
     fn leading_space(&mut self) {
