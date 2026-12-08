@@ -65,9 +65,8 @@ pub fn format<A: Atom>(
             while tokens.next_if(|it| matches!(it, Token::NewLine)).is_some() {}
         }
 
-        let next_token = tokens.peek();
         match token {
-            Token::Atom(atom) => formatter.atom(&atom, next_token)?,
+            Token::Atom(atom) => formatter.atom(&atom, tokens.peek())?,
             Token::LParen => formatter.lparen(),
             Token::RParen => formatter.rparen(),
             Token::PrefixOperator(op) => formatter.prefix_operator(op),
