@@ -23,7 +23,7 @@ pub trait Atom: Display {
 
 /// The smallest unit of Lisp syntax.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Token<'src, A: Atom> {
+pub enum Token<'src, A> {
     /// An [`Atom`].
     Atom(A),
     /// An opening parenthesis.
