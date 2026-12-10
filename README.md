@@ -4,8 +4,9 @@ Lisp formatting as a library.
 
 ## Usage
 
-- Define a type that implements `Atom`, such as a newtype around `&str`.
-- Feed an iterator of `Token`s to `lispfmt::format`.
+- Create an instance of `Formatter` with whatever formatting options you want.
+- Call its various methods to emit tokens.
+- Call `formatter.finish()` to get the formatted output.
 
 ## Technical details
 

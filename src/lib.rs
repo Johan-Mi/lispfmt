@@ -4,89 +4,42 @@
 extern crate alloc;
 
 use alloc::{string::String, vec::Vec};
-use core::fmt::{Display, Error, Write as _};
 
-/// A primitive Lisp value.
-pub trait Atom: Display {
-    /// The width of the [`Atom`] when displayed with a monospace font.
-    fn width(&self) -> usize;
-
-    /// How much to indent the rest of the list when this is used as the head.
-    /// Mainly useful for special forms.
-    ///
-    /// ```lisp
-    /// (long-name arg-1
-    ///   less-indented-arg2)
-    /// ```
-    fn custom_indentation(&self) -> Option<usize>;
+/// Formatting options.
+#[derive(Clone, Copy)]
+pub struct Options {
+    /// The amount to indent by when not aligning to the previous line
+    /// or applying custom indentation of special forms.
+    pub default_indentation: usize,
 }
 
-/// The smallest unit of Lisp syntax.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Token<'src, A> {
-    /// An [`Atom`].
-    Atom(A),
-    /// An opening parenthesis.
-    LParen,
-    /// A closing parenthesis.
-    RParen,
-    /// A prefix operator, usually for quoting or unquoting. The width of this
-    /// must equal the number of bytes, which is true for all printable ASCII
-    /// characters.
-    PrefixOperator(&'src str),
-    /// An explicit line break.
-    NewLine,
-    /// A line comment with an implicit line break after it. Embedded line
-    /// breaks are not allowed.
-    Comment(&'src str),
-}
-
-/// Formats a [`Token`] stream, producing a [`String`].
-///
-/// # Errors
-///
-/// This function returns an error if it fails to display any of the [`Atom`]s.
-pub fn format<A: Atom>(
-    tokens: &mut dyn Iterator<Item = Token<A>>,
-    default_indentation: usize,
-) -> Result<String, Error> {
-    let mut formatter = Formatter::new(default_indentation);
-
-    for token in tokens {
-        match token {
-            Token::Atom(atom) => formatter.atom(&atom)?,
-            Token::LParen => formatter.lparen(),
-            Token::RParen => formatter.rparen(),
-            Token::PrefixOperator(op) => formatter.prefix_operator(op),
-            Token::NewLine => formatter.newline(),
-            Token::Comment(comment) => formatter.comment(comment),
-        }
-    }
-
-    Ok(formatter.finish())
-}
-
-struct Formatter {
+/// A Lisp formatter with an imperative API,
+/// accepting input in the form of individual tokens.
+pub struct Formatter {
     output: String,
-    default_indentation: usize,
+    options: Options,
     state: State,
     levels: Vec<Level>,
     x: usize,
 }
 
 impl Formatter {
-    const fn new(default_indentation: usize) -> Self {
+    /// Creates a [`Formatter`] with the given formatting options.
+    /// Emit tokens and call [`finish`] to get the formatted output.
+    #[must_use]
+    pub const fn new(options: Options) -> Self {
         Self {
             output: String::new(),
-            default_indentation,
+            options,
             state: State::Start,
             levels: Vec::new(),
             x: 0,
         }
     }
 
-    fn atom(&mut self, atom: &impl Atom) -> Result<(), Error> {
-        let width = atom.width();
+    /// Emits an [`Atom`].
+    pub fn atom(&mut self, atom: Atom) {
+        debug_assert!(!atom.text.contains('\n'));
 
         match self.state {
             State::Start | State::PrefixOperator => self.state = State::Normal,
@@ -100,14 +53,15 @@ impl Formatter {
                 self.state = State::Normal;
             }
             State::LParen => {
+                #[expect(clippy::missing_panics_doc, reason = "should never panic")]
                 let level = self
                     .levels
                     .last_mut()
                     .expect("a level is pushed when state is set to `LParen`")
                     .x;
                 let x = atom
-                    .custom_indentation()
-                    .map_or_else(|| level + 1 + width, |custom| level - 1 + custom);
+                    .custom_indentation
+                    .map_or_else(|| level + 1 + atom.width, |custom| level - 1 + custom);
                 self.state = State::FirstAtom { x };
             }
             State::Comment | State::SingleNewline => {
@@ -122,13 +76,12 @@ impl Formatter {
         }
 
         let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
-        write!(self.output, "{atom}")?;
-        self.x += width;
-
-        Ok(())
+        self.output.push_str(atom.text);
+        self.x += atom.width;
     }
 
-    fn lparen(&mut self) {
+    /// Emits an opening parenthesis.
+    pub fn lparen(&mut self) {
         match self.state {
             State::Start | State::LParen | State::PrefixOperator => {}
             State::Normal => self.output.push(' '),
@@ -145,7 +98,7 @@ impl Formatter {
 
         let indentation = match self.state {
             State::LParen => 1,
-            _ => self.default_indentation,
+            _ => self.options.default_indentation,
         };
         self.levels.push(Level {
             x: self.x + indentation,
@@ -156,7 +109,8 @@ impl Formatter {
         self.x += 1;
     }
 
-    fn rparen(&mut self) {
+    /// Emits a closing parenthesis.
+    pub fn rparen(&mut self) {
         let _: Option<Level> = self.levels.pop();
         let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
 
@@ -177,7 +131,8 @@ impl Formatter {
         self.x += 1;
     }
 
-    fn prefix_operator(&mut self, op: &str) {
+    /// Emits a [`PrefixOperator`].
+    pub fn prefix_operator(&mut self, op: PrefixOperator) {
         match self.state {
             State::Start | State::LParen | State::PrefixOperator => {}
             State::Normal => self.output.push(' '),
@@ -192,9 +147,9 @@ impl Formatter {
             }
         }
 
-        self.output.push_str(op);
+        self.output.push_str(op.text);
         self.state = State::PrefixOperator;
-        self.x += op.len();
+        self.x += op.width;
         let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
         self.levels.push(Level {
             x: self.x,
@@ -202,7 +157,11 @@ impl Formatter {
         });
     }
 
-    fn newline(&mut self) {
+    /// Emits a newline.
+    /// Leading newlines are removed.
+    /// Repeated newlines are collapsed such that there are no consecutive empty lines.
+    /// Non-empty outputs always end with a single newline.
+    pub fn newline(&mut self) {
         match self.state {
             State::Start
             | State::DoubleNewline
@@ -221,7 +180,25 @@ impl Formatter {
         }
     }
 
-    fn comment(&mut self, comment: &str) {
+    /// Emits a line comment, including a trailing newline.
+    /// Embedded newlines are not allowed.
+    /// The caller must, however, supply the comment syntax.
+    ///
+    /// ```
+    /// // Wrong
+    /// formatter.comment("This is a comment\nThis is another comment");
+    ///
+    /// // Wrong
+    /// formatter.comment("; This is a comment\n");
+    /// formatter.comment("; This is another comment\n");
+    ///
+    /// // Correct
+    /// formatter.comment("; This is a comment");
+    /// formatter.comment("; This is another comment");
+    /// ```
+    pub fn comment(&mut self, comment: &str) {
+        debug_assert!(!comment.contains('\n'));
+
         match self.state {
             State::Start => {}
             State::Normal | State::FirstAtom { .. } | State::LParen | State::PrefixOperator => {
@@ -251,7 +228,10 @@ impl Formatter {
             .x = x;
     }
 
-    fn finish(mut self) -> String {
+    /// Gets the formatted output.
+    /// Call this when you've finished emitting tokens.
+    #[must_use]
+    pub fn finish(mut self) -> String {
         match self.state {
             State::Normal | State::FirstAtom { .. } | State::LParen | State::PrefixOperator => {
                 self.output.push('\n');
@@ -265,6 +245,33 @@ impl Formatter {
 
         self.output
     }
+}
+
+/// A primitive Lisp value, such as a symbol, number or string literal.
+#[derive(Clone, Copy)]
+pub struct Atom<'src> {
+    /// The text of the atom. This must not contain newlines.
+    pub text: &'src str,
+    /// The width of the atom when displayed with a monospace font.
+    pub width: usize,
+    /// How much to indent the rest of a list when this is used as the head.
+    /// Mainly useful for special forms.
+    ///
+    /// ```lisp
+    /// (long-name arg-1
+    ///   less-indented-arg-2)
+    /// ```
+    pub custom_indentation: Option<usize>,
+}
+
+/// A prefix operator, usually for quoting or unquoting.
+#[derive(Clone, Copy)]
+pub struct PrefixOperator<'src> {
+    /// The text of the operator,
+    /// for example `'` for the usual quote operator.
+    pub text: &'src str,
+    /// The width of the operator when displayed with a monospace font.
+    pub width: usize,
 }
 
 enum State {
