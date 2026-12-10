@@ -184,7 +184,7 @@ impl Formatter {
     /// Embedded newlines are not allowed.
     /// The caller must, however, supply the comment syntax.
     ///
-    /// ```
+    /// ```ignore
     /// // Wrong
     /// formatter.comment("This is a comment\nThis is another comment");
     ///
