@@ -53,20 +53,14 @@ pub fn format<A: Atom>(
     let mut formatter = Formatter {
         output: String::new(),
         default_indentation,
-        preceded_by_expression: false,
+        state: State::Start,
         levels: Vec::new(),
-        awaiting_new_level: false,
         x: 0,
     };
 
-    let mut tokens = tokens.peekable();
-    while let Some(token) = tokens.next() {
-        if matches!(token, Token::LParen) {
-            while tokens.next_if(|it| matches!(it, Token::NewLine)).is_some() {}
-        }
-
+    for token in tokens {
         match token {
-            Token::Atom(atom) => formatter.atom(&atom, tokens.peek())?,
+            Token::Atom(atom) => formatter.atom(&atom)?,
             Token::LParen => formatter.lparen(),
             Token::RParen => formatter.rparen(),
             Token::PrefixOperator(op) => formatter.prefix_operator(op),
@@ -81,129 +75,220 @@ pub fn format<A: Atom>(
 struct Formatter {
     output: String,
     default_indentation: usize,
-    preceded_by_expression: bool,
+    state: State,
     levels: Vec<Level>,
-    awaiting_new_level: bool,
     x: usize,
 }
 
 impl Formatter {
-    fn atom<A: Atom>(&mut self, atom: &A, next_token: Option<&Token<'_, A>>) -> Result<(), Error> {
+    fn atom(&mut self, atom: &impl Atom) -> Result<(), Error> {
         let width = atom.width();
-        if self.awaiting_new_level {
-            let x = if matches!(next_token, Some(Token::NewLine | Token::Comment(_))) {
-                self.x + self.default_indentation - 1
-            } else {
-                atom.custom_indentation()
-                    .map_or(self.x + width + 1, |indentation| self.x + indentation - 1)
-            };
-            let is_operator = false;
-            self.levels.push(Level { x, is_operator });
-        } else {
-            self.leading_space();
+
+        match self.state {
+            State::Start | State::PrefixOperator => self.state = State::Normal,
+            State::Normal => {
+                self.output.push(' ');
+                self.state = State::Normal;
+            }
+            State::FirstAtom { x } => {
+                self.set_level(x);
+                self.output.push(' ');
+                self.state = State::Normal;
+            }
+            State::LParen => {
+                let level = self
+                    .levels
+                    .last_mut()
+                    .expect("a level is pushed when state is set to `LParen`")
+                    .x;
+                let x = atom
+                    .custom_indentation()
+                    .map_or_else(|| level + 1 + width, |custom| level - 1 + custom);
+                self.state = State::FirstAtom { x };
+            }
+            State::Comment | State::SingleNewline => {
+                self.indent();
+                self.state = State::Normal;
+            }
+            State::DoubleNewline | State::NewlineAfterComment => {
+                self.output.push('\n');
+                self.indent();
+                self.state = State::Normal;
+            }
         }
-        self.x += width;
-        write!(self.output, "{atom}")?;
-        self.preceded_by_expression = true;
-        self.awaiting_new_level = false;
+
         let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
+        write!(self.output, "{atom}")?;
+        self.x += width;
 
         Ok(())
     }
 
     fn lparen(&mut self) {
-        self.put_default_level_or_leading_space();
+        match self.state {
+            State::Start | State::LParen | State::PrefixOperator => {}
+            State::Normal => self.output.push(' '),
+            State::FirstAtom { x } => {
+                self.set_level(x);
+                self.output.push(' ');
+            }
+            State::Comment | State::SingleNewline => self.indent(),
+            State::DoubleNewline | State::NewlineAfterComment => {
+                self.output.push('\n');
+                self.indent();
+            }
+        }
+
+        let indentation = match self.state {
+            State::LParen => 1,
+            _ => self.default_indentation,
+        };
+        self.levels.push(Level {
+            x: self.x + indentation,
+            is_operator: false,
+        });
         self.output.push('(');
+        self.state = State::LParen;
         self.x += 1;
-        self.preceded_by_expression = false;
-        self.awaiting_new_level = true;
     }
 
     fn rparen(&mut self) {
-        while self.output.ends_with('\n') {
-            self.output.pop();
+        let _: Option<Level> = self.levels.pop();
+        let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
+
+        match self.state {
+            State::Start
+            | State::Normal
+            | State::FirstAtom { .. }
+            | State::LParen
+            | State::PrefixOperator => {}
+            State::Comment
+            | State::SingleNewline
+            | State::DoubleNewline
+            | State::NewlineAfterComment => self.indent(),
         }
+
         self.output.push(')');
+        self.state = State::Normal;
         self.x += 1;
-        if !self.awaiting_new_level {
-            let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
-            self.levels.pop();
-        }
-        self.preceded_by_expression = true;
-        self.awaiting_new_level = false;
     }
 
     fn prefix_operator(&mut self, op: &str) {
-        self.put_default_level_or_leading_space();
-        self.output.push_str(op);
-        self.x += op.len();
-        self.preceded_by_expression = false;
-        self.awaiting_new_level = false;
-        if let [.., Level {
-            x,
-            is_operator: true,
-        }] = &mut *self.levels
-        {
-            *x = self.x;
-        } else {
-            self.levels.push(Level {
-                x: self.x,
-                is_operator: true,
-            });
+        match self.state {
+            State::Start | State::LParen | State::PrefixOperator => {}
+            State::Normal => self.output.push(' '),
+            State::FirstAtom { x } => {
+                self.set_level(x);
+                self.output.push(' ');
+            }
+            State::Comment | State::SingleNewline => self.indent(),
+            State::DoubleNewline | State::NewlineAfterComment => {
+                self.output.push('\n');
+                self.indent();
+            }
         }
+
+        self.output.push_str(op);
+        self.state = State::PrefixOperator;
+        self.x += op.len();
+        let _: Option<Level> = self.levels.pop_if(|it| it.is_operator);
+        self.levels.push(Level {
+            x: self.x,
+            is_operator: true,
+        });
     }
 
     fn newline(&mut self) {
-        if !(self.output.is_empty() || self.output.ends_with("\n\n")) {
-            self.output.push('\n');
-            self.preceded_by_expression = false;
-            self.awaiting_new_level = false;
+        match self.state {
+            State::Start
+            | State::DoubleNewline
+            | State::NewlineAfterComment
+            | State::PrefixOperator => {
+                // Start: prevent leading newlines.
+                // DoubleNewline, NewlineAfterComment: prevent triple newlines.
+                // PrefixOperator: don't orphan the operator.
+            }
+            State::Normal | State::FirstAtom { .. } | State::LParen => {
+                self.output.push('\n');
+                self.state = State::SingleNewline;
+            }
+            State::Comment => self.state = State::NewlineAfterComment,
+            State::SingleNewline => self.state = State::DoubleNewline,
         }
     }
 
     fn comment(&mut self, comment: &str) {
-        debug_assert!(!comment.contains('\n'));
-
-        self.put_default_level_or_leading_space();
-        if self.awaiting_new_level {
-            self.output.push(' ');
+        match self.state {
+            State::Start => {}
+            State::Normal | State::FirstAtom { .. } | State::LParen | State::PrefixOperator => {
+                self.output.push(' ');
+            }
+            State::Comment | State::SingleNewline => self.indent(),
+            State::DoubleNewline | State::NewlineAfterComment => {
+                self.output.push('\n');
+                self.indent();
+            }
         }
+
         self.output.push_str(comment);
         self.output.push('\n');
-        self.preceded_by_expression = false;
-        self.awaiting_new_level = false;
+        self.state = State::Comment;
+    }
+
+    fn indent(&mut self) {
+        self.x = self.levels.last().map_or_default(|it| it.x);
+        self.output.extend(core::iter::repeat_n(' ', self.x));
+    }
+
+    fn set_level(&mut self, x: usize) {
+        self.levels
+            .last_mut()
+            .expect("a level is pushed when state is set to `LParen`")
+            .x = x;
     }
 
     fn finish(mut self) -> String {
-        if self.output.ends_with(|c: char| c != '\n') {
-            self.output.push('\n');
-        } else if self.output.ends_with("\n\n") {
-            self.output.pop();
+        match self.state {
+            State::Normal | State::FirstAtom { .. } | State::LParen | State::PrefixOperator => {
+                self.output.push('\n');
+            }
+            State::Start
+            | State::Comment
+            | State::SingleNewline
+            | State::DoubleNewline
+            | State::NewlineAfterComment => {}
         }
 
         self.output
     }
+}
 
-    fn leading_space(&mut self) {
-        if self.output.ends_with('\n') {
-            self.x = self.levels.last().map_or(0, |it| it.x);
-            self.output.extend(core::iter::repeat_n(' ', self.x));
-        } else if self.preceded_by_expression {
-            self.output.push(' ');
-            self.x += 1;
-        }
-    }
-
-    fn put_default_level_or_leading_space(&mut self) {
-        if self.awaiting_new_level {
-            self.levels.push(Level {
-                x: self.x + self.default_indentation - 1,
-                is_operator: false,
-            });
-        } else {
-            self.leading_space();
-        }
-    }
+enum State {
+    /// No tokens have been emitted yet.
+    Start,
+    Normal,
+    /// An atom was emitted as the first item of a list,
+    /// meaning that the next token decides whether
+    /// it will modify the indentation level.
+    FirstAtom {
+        x: usize,
+    },
+    /// An opening parenthesis was emitted,
+    /// creating a new indentation level.
+    LParen,
+    /// A prefix operator was emitted.
+    PrefixOperator,
+    /// A comment was emitted,
+    /// including the trailing newline.
+    Comment,
+    /// A single newline was emitted.
+    SingleNewline,
+    /// A double newline was requested,
+    /// but only one newline has been emitted.
+    DoubleNewline,
+    /// Another newline was requested after a comment,
+    /// but has not been emitted yet.
+    NewlineAfterComment,
 }
 
 struct Level {
