@@ -26,6 +26,8 @@ pub struct Formatter {
 impl Formatter {
     /// Creates a [`Formatter`] with the given formatting options.
     /// Emit tokens and call [`finish`] to get the formatted output.
+    ///
+    /// [`finish`]: [`Formatter::finish`]
     #[must_use]
     pub const fn new(options: Options) -> Self {
         Self {
