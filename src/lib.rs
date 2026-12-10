@@ -50,13 +50,7 @@ pub fn format<A: Atom>(
     tokens: &mut dyn Iterator<Item = Token<A>>,
     default_indentation: usize,
 ) -> Result<String, Error> {
-    let mut formatter = Formatter {
-        output: String::new(),
-        default_indentation,
-        state: State::Start,
-        levels: Vec::new(),
-        x: 0,
-    };
+    let mut formatter = Formatter::new(default_indentation);
 
     for token in tokens {
         match token {
@@ -81,6 +75,16 @@ struct Formatter {
 }
 
 impl Formatter {
+    const fn new(default_indentation: usize) -> Self {
+        Self {
+            output: String::new(),
+            default_indentation,
+            state: State::Start,
+            levels: Vec::new(),
+            x: 0,
+        }
+    }
+
     fn atom(&mut self, atom: &impl Atom) -> Result<(), Error> {
         let width = atom.width();
 
